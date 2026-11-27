@@ -274,15 +274,21 @@ try:
     def api_malwarebazaar():
         return jsonify({"data": [], "offline": True, "message": "MalwareBazaar simulation metadata cache"})
 
+    def _parse_json_dict():
+        payload = request.get_json(force=True, silent=True)
+        if not isinstance(payload, dict):
+            return None
+        return payload
+
     # ── Database Relational Endpoints ──
     @app.route('/api/db/threats', methods=['GET', 'POST'])
     def api_threats():
         conn = get_db_connection()
         if request.method == 'POST':
-            payload = request.get_json(force=True)
+            payload = _parse_json_dict()
             if not payload or not payload.get('id'):
                 conn.close()
-                return jsonify({"error": "Missing required 'id'"}), 400
+                return jsonify({"error": "Invalid payload or missing required 'id'"}), 400
             conn.execute('''
                 INSERT INTO threats (id, name, category, type, year, origin, severity, vector, r0, base_transmission, stealth, lethality, source, description, data_json)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -310,7 +316,10 @@ try:
     def api_runs():
         conn = get_db_connection()
         if request.method == 'POST':
-            payload = request.get_json(force=True)
+            payload = _parse_json_dict()
+            if payload is None:
+                conn.close()
+                return jsonify({"error": "Invalid JSON object payload"}), 400
             run_id = payload.get('id') or f"run-{int(datetime.now().timestamp())}"
             conn.execute('''
                 INSERT INTO simulation_runs (id, scenario_id, threat_id, seed, final_tick, peak_infected, total_compromised, total_damage, result, data_json)
@@ -344,7 +353,7 @@ try:
     def api_malware_legacy():
         conn = get_db_connection()
         if request.method == 'POST':
-            entry = request.get_json(force=True)
+            entry = _parse_json_dict()
             if entry and entry.get('id'):
                 conn.execute('''
                     INSERT INTO malware_entries (id, name, category, type, year, origin, severity, cve, vector, r0, source, date_added, data_json)
@@ -375,8 +384,17 @@ try:
     @app.route('/api/db/malware/bulk', methods=['POST'])
     def api_malware_bulk_legacy():
         conn = get_db_connection()
-        payload = request.get_json(force=True)
-        entries = payload if isinstance(payload, list) else payload.get('entries', [])
+        payload = request.get_json(force=True, silent=True)
+        if isinstance(payload, list):
+            entries = payload
+        elif isinstance(payload, dict):
+            entries = payload.get('entries', [])
+        else:
+            conn.close()
+            return jsonify({"error": "Invalid JSON payload"}), 400
+        if not isinstance(entries, list):
+            conn.close()
+            return jsonify({"error": "Invalid entries list"}), 400
         saved = 0
         for entry in entries:
             if not entry.get('id'): continue
